@@ -184,6 +184,8 @@ ShellRoot {
     property color walColor5: "#89b4fa"
     property color walColor8: "#6c7086"
     property color walColor13: "#f5c2e7"
+    // Цвета приоритетов задач из Obsidian (виджет на столе и календарь на панели)
+    readonly property var prioColors: ({ high: "#f38ba8", medium: "#f9e2af", low: "#a6e3a1", done: "#6c7086" })
 
     property int savedGifIndex: 0
 
@@ -1196,6 +1198,7 @@ ShellRoot {
     BluetoothPanel {}
     LauncherPanel {}
     VideoWallpaper {}
+    DesktopTasks { id: desktopTasks }
     PowerProfilesPanel {}
 
     IpcHandler {
@@ -1204,6 +1207,11 @@ ShellRoot {
             root.activeTab = 3
             root.toggleLauncher()
         }
+    }
+    IpcHandler {
+        target: "tasks"
+        function toggle() { desktopTasks.shown = !desktopTasks.shown }
+        function refresh() { desktopTasks.refresh() }
     }
     IpcHandler {
         target: "dashboard"

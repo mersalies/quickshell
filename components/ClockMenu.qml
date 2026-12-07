@@ -1,4 +1,5 @@
 import Quickshell
+import Quickshell.Io
 import QtQuick
 import QtQuick.Layouts
 
@@ -13,6 +14,38 @@ PopupWindow {
     readonly property var monthNames: ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
                                        "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
     readonly property var weekDays: ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
+
+    // Планы из Obsidian по дням: { "ГГГГ-ММ-ДД": {open, done, priority, items[]} }
+    property var planDays: ({})
+    property string selectedDay: ""
+    function iso(d) {
+        return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0")
+    }
+    function loadPlans() {
+        if (section !== "calendar" || !visible) return
+        var first = new Date(calYear, calMonth, 1)
+        var offset = (first.getDay() + 6) % 7
+        plansProc.command = ["python3", root.configPath + "/scripts/obsidian-tasks.py", "range",
+                             iso(new Date(calYear, calMonth, 1 - offset)), iso(new Date(calYear, calMonth, 42 - offset))]
+        plansProc.running = true
+    }
+    onCalMonthChanged: loadPlans()
+    onSectionChanged: { selectedDay = iso(new Date()); loadPlans() }
+    Process {
+        id: addPlanProc
+        onExited: {
+            menu.loadPlans()
+            if (typeof desktopTasks !== "undefined") desktopTasks.refresh()  // виджет на столе
+        }
+    }
+    Process {
+        id: plansProc
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try { var d = JSON.parse(text); if (d.ok) menu.planDays = d.days } catch (e) {}
+            }
+        }
+    }
 
     anchor.item: anchorItem
     anchor.rect.x: 0
@@ -49,6 +82,7 @@ PopupWindow {
         for (var i = 0; i < 42; i++) {
             var d = new Date(calYear, calMonth, 1 - offset + i)
             cells.push({
+                iso: iso(d),
                 day: d.getDate(),
                 inMonth: d.getMonth() === calMonth,
                 isToday: d.toDateString() === today.toDateString(),
@@ -595,12 +629,17 @@ PopupWindow {
                     Repeater {
                         model: menu.calendarCells()
                         Rectangle {
-                            width: 32; height: 28; radius: 8
+                            id: dayCell
+                            width: 32; height: 32; radius: 8
+                            property var plan: menu.planDays[modelData.iso]
                             color: modelData.isToday ? root.walColor5
+                                 : menu.selectedDay === modelData.iso ? Qt.rgba(1, 1, 1, 0.12)
                                  : dayMa.containsMouse ? Qt.rgba(1, 1, 1, 0.08) : "transparent"
 
                             Text {
-                                anchors.centerIn: parent
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.verticalCenterOffset: dayCell.plan ? -3 : 0
                                 text: modelData.day
                                 color: modelData.isToday ? root.walBackground
                                      : modelData.weekend ? root.walColor1 : root.walForeground
@@ -610,11 +649,138 @@ PopupWindow {
                                 font.family: "JetBrainsMono Nerd Font"
                             }
 
+                            // точка плана: цвет по самому важному открытому пункту дня
+                            Rectangle {
+                                visible: !!dayCell.plan
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                anchors.bottom: parent.bottom
+                                anchors.bottomMargin: 4
+                                width: 5; height: 5; radius: 2.5
+                                opacity: modelData.inMonth ? 1.0 : 0.4
+                                color: !dayCell.plan ? "transparent"
+                                     : dayCell.plan.open === 0 ? root.prioColors.done
+                                     : root.prioColors[dayCell.plan.priority] || root.prioColors.low
+                                border.width: modelData.isToday ? 1 : 0
+                                border.color: root.walBackground
+                            }
+
                             MouseArea {
                                 id: dayMa
                                 anchors.fill: parent
                                 hoverEnabled: true
+                                cursorShape: dayCell.plan ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                onClicked: { menu.selectedDay = modelData.iso; calInput.forceActiveFocus() }
                             }
+                        }
+                    }
+                }
+
+                // Планы выбранного дня
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: 7 * 32 + 6 * 2
+                    Layout.alignment: Qt.AlignHCenter
+                    spacing: 4
+                    property var plan: menu.planDays[menu.selectedDay]
+                    visible: menu.selectedDay !== ""
+
+                    Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Qt.rgba(1, 1, 1, 0.08) }
+                    Text {
+                        text: {
+                            if (!menu.selectedDay) return ""
+                            var p = menu.selectedDay.split("-")
+                            var d = new Date(+p[0], +p[1] - 1, +p[2])
+                            return d.getDate() + " " + ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"][d.getMonth()]
+                        }
+                        color: root.walColor8
+                        font.pixelSize: 11
+                        font.bold: true
+                        font.family: "JetBrainsMono Nerd Font"
+                    }
+                    Text {
+                        visible: !parent.plan
+                        text: "Планов нет"
+                        color: root.walColor8
+                        font.pixelSize: 11
+                        font.family: "JetBrainsMono Nerd Font"
+                    }
+                    Repeater {
+                        model: parent.plan ? parent.plan.items : []
+                        RowLayout {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            spacing: 6
+                            Rectangle {
+                                implicitWidth: 6; implicitHeight: 6; radius: 3
+                                color: modelData.done ? root.prioColors.done : root.prioColors[modelData.priority]
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: (modelData.recur ? "󰑖 " : "") + modelData.title
+                                elide: Text.ElideRight
+                                color: modelData.done ? root.walColor8 : planMa.containsMouse ? root.walColor5 : root.walForeground
+                                MouseArea {
+                                    id: planMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        Quickshell.execDetached(["python3", root.configPath + "/scripts/obsidian-tasks.py", "open", modelData.file])
+                                        menu.visible = false
+                                    }
+                                }
+                                font.strikeout: modelData.done
+                                font.pixelSize: 11
+                                font.family: "JetBrainsMono Nerd Font"
+                            }
+                            Text {
+                                visible: modelData.time !== ""
+                                text: modelData.time
+                                color: root.walColor8
+                                font.pixelSize: 10
+                                font.family: "JetBrainsMono Nerd Font"
+                            }
+                        }
+                    }
+
+                    // новая запись на выбранный день (можно с @18:30, !1, ~неделя)
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: 28
+                        radius: 8
+                        color: Qt.rgba(0, 0, 0, 0.25)
+                        border.width: 1
+                        border.color: calInput.activeFocus ? root.walColor5 : "transparent"
+                        Text {
+                            id: calPlus
+                            anchors { left: parent.left; leftMargin: 8; verticalCenter: parent.verticalCenter }
+                            text: "󰐕"
+                            color: root.walColor5
+                            font.pixelSize: 12
+                            font.family: "JetBrainsMono Nerd Font"
+                        }
+                        TextInput {
+                            id: calInput
+                            anchors { left: calPlus.right; leftMargin: 6; right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
+                            color: root.walForeground
+                            font.pixelSize: 11
+                            font.family: "JetBrainsMono Nerd Font"
+                            clip: true
+                            selectByMouse: true
+                            Text {
+                                visible: !calInput.text
+                                text: "Добавить на этот день…"
+                                color: root.walColor8
+                                font: calInput.font
+                            }
+                            Keys.onReturnPressed: {
+                                if (text.trim() === "" || !menu.selectedDay) return
+                                addPlanProc.command = ["python3", root.configPath + "/scripts/obsidian-tasks.py",
+                                                       "add", text.trim(), menu.selectedDay]
+                                addPlanProc.running = true
+                                text = ""
+                            }
+                            Keys.onEscapePressed: { if (text) text = ""; else menu.visible = false }
                         }
                     }
                 }
