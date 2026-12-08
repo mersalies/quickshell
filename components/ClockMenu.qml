@@ -725,7 +725,8 @@ PopupWindow {
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: {
-                                        Quickshell.execDetached(["python3", root.configPath + "/scripts/obsidian-tasks.py", "open", modelData.file])
+                                        if (modelData.url) Qt.openUrlExternally(modelData.url)
+                                        else Quickshell.execDetached(["python3", root.configPath + "/scripts/obsidian-tasks.py", "open", modelData.file])
                                         menu.visible = false
                                     }
                                 }

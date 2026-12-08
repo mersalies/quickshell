@@ -7,6 +7,7 @@
   * Ежедневник/Календари/*.md      — события Full Calendar (frontmatter date/startTime/completed/priority)
   * любая задача с `📅 ГГГГ-ММ-ДД` или `⏰ ГГГГ-ММ-ДД ЧЧ:ММ` в хранилище (формат Obsidian Tasks)
   * незакрытые задачи в дневниках Ежедневник/DD-MM-YYYY.md на сегодня и будущие дни
+  * Ежедневник/LMS.md               — задания LMS ТПУ (stud.lms.tpu.ru), файл ведёт lms-sync
 Дела и напоминания: задачи из Ежедневник/Дела.md.
 
 Формат строки задачи (порядок как у плагина Tasks):
@@ -24,7 +25,18 @@
   list | range <от> <до> | add <text> [ГГГГ-ММ-ДД — день по умолчанию] | toggle/delete <file> <line> <raw>
   edit <file> <line> <raw> <text> | priority <file> <line> <raw> <high|medium|low>
   open <file> | daily | notify [--dry] [--now "ГГГГ-ММ-ДД ЧЧ:ММ"] | pos <x> <y> [screen] [collapsed]
-  set <ключ> <значение>             — настройка виджета (weekLayout: rows | columns)
+  set <ключ> <значение>             — настройка виджета; ключ может быть с точкой (cards.main),
+                                      значение — JSON или строка (weekLayout: rows | columns)
+  save '<json>'                     — создать/изменить дело из окна редактора: заголовок, дата, время,
+                                      приоритет, повтор, комментарий и подпункты (см. cmd_save)
+
+Подпункты и комментарии — строки с отступом под задачей (как вложенный список в Obsidian):
+  - [ ] Задача 📅 2026-12-12
+  	текст комментария
+  	- [ ] подпункт
+  lms-login                         — получить токен LMS ТПУ (спросит логин и пароль в терминале)
+  lms-sync [--force]                — забрать задания из LMS в Ежедневник/LMS.md (не чаще раза в 30 мин)
+  lms-logout                        — удалить сохранённый токен
 
 <raw> — исходная строка; правка делается только если строка в файле совпадает,
 иначе ищется такая же строка в файле, а если её нет — ошибка (файл изменили в Obsidian).
@@ -44,9 +56,14 @@ VAULT = Path(os.environ.get("OBSIDIAN_VAULT", Path.home() / "obsidian" / "Зам
 DIARY = VAULT / "Ежедневник"
 CALENDAR = DIARY / "Календари"
 TODO_FILE = DIARY / "Дела.md"
+LMS_FILE = DIARY / "LMS.md"
 STATE_DIR = Path(__file__).resolve().parent.parent / "state"
 STATE = STATE_DIR / "desktop-widget.json"
 NOTIFIED = STATE_DIR / "notified.json"
+LMS_STATE = STATE_DIR / "lms.json"      # токен LMS — только для владельца (0600), в git не идёт
+LMS_SITE = os.environ.get("TPU_LMS_SITE", "https://stud.lms.tpu.ru")
+LMS_EVERY_MIN = 30     # как часто синхронизировать LMS
+LMS_KEEP_DONE = 14     # сколько дней держать сданные задания в LMS.md
 HORIZON = 7            # дней вперёд в виджете
 SUMMARY_HOUR = 8       # утренняя сводка — первый запуск после этого часа
 EVENING_HOUR = 20      # вечером накануне — напоминание о завтрашнем важном
@@ -177,8 +194,12 @@ def build_task(prefix, state, close, t):
     return f"{prefix}{state}{close}" + " ".join(p for p in parts if p)
 
 
+MDLINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
+
+
 def display_title(desc):
     t = re.sub(r"\[\[([^\]|]+\|)?([^\]]+)\]\]", r"\2", desc)  # [[ссылка|текст]] -> текст
+    t = MDLINK_RE.sub(r"\1", t)                                    # [текст](https://…) -> текст
     return re.sub(r"\s+", " ", t).strip()
 
 
@@ -339,6 +360,50 @@ def parse_input(text, default_due=None):
 
 # ---------- чтение ----------
 
+def indent_of(line):
+    ws = line[:len(line) - len(line.lstrip())]
+    return ws.count("\t") * 4 + ws.count(" ")
+
+
+def block_end(lines, i):
+    """Конец блока задачи i: строки с отступом больше, чем у неё (пустые — если дальше блок продолжается)."""
+    base = indent_of(lines[i])
+    j = i + 1
+    while j < len(lines):
+        if lines[j].strip() == "":
+            k = j
+            while k < len(lines) and lines[k].strip() == "":
+                k += 1
+            if k < len(lines) and indent_of(lines[k]) > base:
+                j = k
+                continue
+            break
+        if indent_of(lines[j]) <= base:
+            break
+        j += 1
+    return j
+
+
+def children(lines, i, end):
+    """Подпункты и комментарий из блока под задачей."""
+    subs, note = [], []
+    body = lines[i + 1:end]
+    base = min((indent_of(l) for l in body if l.strip()), default=0)
+    for k, l in enumerate(body, start=i + 1):
+        t = TASK_RE.match(l)
+        if t:
+            info = split_task(t.group(4))
+            subs.append({"text": display_title(info["desc"]), "desc": info["desc"],
+                         "done": t.group(2) in "xX", "line": k, "raw": l})
+        else:
+            # снимаем общий отступ: табы считаем за 4 пробела
+            expanded = l.replace("\t", "    ")
+            note.append(expanded[base:] if l.strip() else "")
+    while note and note[-1] == "":
+        note.pop()
+    return subs, "\n".join(note)
+
+
 def template_titles():
     """Пункты-заглушки из шаблона дневника — их в виджете не показываем."""
     try:
@@ -377,28 +442,45 @@ def collect(first, last, overdue_from_explicit=True):
         m = DAILY_RE.match(p.name) if p.parent == DIARY else None
         daily = date(int(m.group(3)), int(m.group(2)), int(m.group(1))) if m else None
         is_todo = p == TODO_FILE
-        for i, line in enumerate(read_lines(p)):
+        lines = read_lines(p)
+        parent_end = -1  # строки до этого индекса — подпункты предыдущей задачи
+        for i, line in enumerate(lines):
             t = TASK_RE.match(line)
             if not t or t.group(2) == "-":  # отменённые пропускаем
                 continue
             info = split_task(t.group(4))
+            explicit = info["due"] or (info["remind"][0] if info["remind"] else None)
+            is_child = i < parent_end
+            if is_child and not explicit:  # подпункт без своей даты — показываем внутри родителя
+                continue
+            end = block_end(lines, i)
+            subs, note = children(lines, i, end) if end > i + 1 else ([], "")
+            if not is_child:
+                parent_end = end
             title = display_title(info["desc"])
             if not title or (daily and title in placeholders):
                 continue
             done = t.group(2) in "xX"
-            explicit = info["due"] or (info["remind"][0] if info["remind"] else None)
             due = parse_date(explicit) if explicit else daily
             time = ""
             if info["remind"] and (not due or info["remind"][0] == due.isoformat()):
                 time = info["remind"][1]
+            link = MDLINK_RE.search(info["desc"])
+            source = "Дела" if is_todo else p.stem
+            if p == LMS_FILE and " — " in title:  # «Задание — Курс»: курс показываем как источник
+                title, course = title.split(" — ", 1)
+                source = "LMS · " + course
             item = {
                 "kind": "task", "title": title, "date": due.isoformat() if due else "",
                 "time": time, "done": done, "file": rel(p), "line": i, "raw": line,
-                "source": "Дела" if is_todo else p.stem, "priority": info["prio"] or "low",
+                "source": source, "priority": info["prio"] or "low",
                 "recur": recur_label(info["recur"]),
                 "remind": " ".join(info["remind"]) if info["remind"] else "",
+                "url": link.group(2) if link else "",
+                "desc": info["desc"], "due": info["due"] or "", "recurRule": info["recur"] or "",
+                "subs": subs, "note": note,
             }
-            if is_todo:
+            if is_todo and not is_child:
                 todos.append(item)
             if not due:
                 continue
@@ -484,6 +566,7 @@ def cmd_toggle(path, line_no, raw):
     t = TASK_RE.match(lines[i])
     info = split_task(t.group(4))
     today = date.today()
+    end = block_end(lines, i)
     if t.group(2) in "xX":
         info["done"] = None
         lines[i] = build_task(t.group(1), " ", t.group(3), info)
@@ -506,15 +589,27 @@ def cmd_toggle(path, line_no, raw):
             if not info["due"] and not info["remind"]:
                 new["due"] = nd.isoformat()
             nxt = build_task(t.group(1), " ", t.group(3), new)
-    # как в Tasks (recurrenceOnNextLine = false): новая копия над выполненной
-    lines[i:i + 1] = ([nxt] if nxt else []) + [done_line]
+    # как в Tasks (recurrenceOnNextLine = false): новая копия над выполненной.
+    # Комментарий и подпункты переезжают в новую копию, подпункты снова не отмечены.
+    if nxt:
+        kids = []
+        for l in lines[i + 1:end]:
+            c = TASK_RE.match(l)
+            if c:
+                ci = split_task(c.group(4))
+                ci["done"] = None
+                l = build_task(c.group(1), " ", c.group(3), ci)
+            kids.append(l)
+        lines[i:end] = [nxt] + kids + [done_line]
+    else:
+        lines[i:i + 1] = [done_line]
     write(p, lines)
     out({"ok": True, "next": nxt is not None})
 
 
 def cmd_delete(path, line_no, raw):
     p, lines, i = locate(path, int(line_no), raw)
-    del lines[i]
+    del lines[i:block_end(lines, i)]
     write(p, lines)
     out({"ok": True})
 
@@ -540,10 +635,7 @@ def cmd_edit(path, line_no, raw, text):
     out({"ok": True})
 
 
-def cmd_add(text, default_date=""):
-    desc, r = parse_input(text, parse_date(default_date) and default_date)
-    if not desc:
-        return out({"ok": False, "error": "пустой текст"})
+def todo_lines():
     if not TODO_FILE.exists():
         TODO_FILE.parent.mkdir(parents=True, exist_ok=True)
         TODO_FILE.write_text(
@@ -553,13 +645,108 @@ def cmd_add(text, default_date=""):
     lines = read_lines(TODO_FILE)
     while lines and lines[-1] == "":
         lines.pop()
-    if lines and not TASK_RE.match(lines[-1]):
+    if lines and not TASK_RE.match(lines[-1]) and not lines[-1][:1].isspace():
         lines.append("")
+    return lines
+
+
+def cmd_add(text, default_date=""):
+    desc, r = parse_input(text, parse_date(default_date) and default_date)
+    if not desc:
+        return out({"ok": False, "error": "пустой текст"})
+    lines = todo_lines()
     info = {"desc": desc, "prio": r["prio"], "due": r["due"], "recur": r["recur"], "done": None,
             "other": [], "remind": (r["due"], r["time"]) if r["time"] else None}
     lines.append(build_task("- [", " ", "] ", info))
     lines.append("")
     write(TODO_FILE, lines)
+    out({"ok": True})
+
+
+def child_indent(lines, i, end):
+    for l in lines[i + 1:end]:
+        if l.strip():
+            return l[:len(l) - len(l.lstrip())]
+    parent = lines[i][:len(lines[i]) - len(lines[i].lstrip())]
+    return parent + "\t"   # в Obsidian по умолчанию списки вкладываются табом
+
+
+def cmd_save(payload):
+    """Окно редактора. payload (JSON):
+    {file?, line?, raw?  — если правим существующее; без них — новое дело в Дела.md
+     title, date: "ГГГГ-ММ-ДД"|"", time: "ЧЧ:ММ"|"", prio: high|medium|low, recur: правило Tasks|"",
+     note: "текст", subs: [{text, done, raw?}]}"""
+    try:
+        d = json.loads(payload)
+    except ValueError:
+        return out({"ok": False, "error": "битые данные редактора"})
+    title = re.sub(r"\s+", " ", d.get("title", "")).strip()
+    if not title:
+        return out({"ok": False, "error": "нужен заголовок"})
+    # в заголовке не должно быть полей Tasks — иначе они «прилипнут» к метаданным
+    title = re.sub(r"[📅⏰✅🔁⏳🛫➕🔺⏫🔼🔽⏬]", "", title).strip()
+    due = d.get("date") or None
+    if due and not parse_date(due):
+        return out({"ok": False, "error": "дата в формате ГГГГ-ММ-ДД"})
+    tm = parse_time(d.get("time", "")) if d.get("time") else None
+    if d.get("time") and not tm:
+        return out({"ok": False, "error": "время в формате ЧЧ:ММ"})
+    recur = (d.get("recur") or "").strip() or None
+    if recur and not due and not tm:
+        due = date.today().isoformat()
+    prio = PRIO_WORDS.get(str(d.get("prio", "low")).lower(), "low")
+
+    if d.get("file"):
+        p, lines, i = locate(d["file"], int(d.get("line", -1)), d.get("raw", ""))
+        t = TASK_RE.match(lines[i])
+        prefix, state, close = t.group(1), t.group(2), t.group(3)
+        info = split_task(t.group(4))
+        end = block_end(lines, i)
+    else:
+        p, lines = TODO_FILE, todo_lines()
+        prefix, state, close = "- [", " ", "] "
+        info = {"desc": "", "prio": None, "due": None, "remind": None, "recur": None, "done": None, "other": []}
+        lines.append("")
+        i = end = len(lines) - 1
+        end = i + 1
+    old_due, old_remind = info["due"], info["remind"]
+    info.update(desc=title, prio=prio, recur=recur, due=due)
+    if not tm:
+        info["remind"] = None
+    elif old_remind and old_remind[1] == tm and old_due == due:
+        info["remind"] = old_remind           # напоминание на другой день — не трогаем
+    else:
+        info["remind"] = (due or date.today().isoformat(), tm)
+    head = build_task(prefix, state, close, info)
+
+    ind = child_indent(lines, i, end) if d.get("file") else "\t"
+    kids = []
+    for l in (d.get("note") or "").rstrip().split("\n"):
+        kids.append(ind + l if l.strip() else "")
+    while kids and kids[0] == "":
+        kids.pop(0)
+    for sub in d.get("subs", []):
+        text = re.sub(r"\s+", " ", sub.get("text", "")).strip()
+        if not text:
+            continue
+        raw = sub.get("raw")
+        c = TASK_RE.match(raw) if raw else None
+        if c:  # был такой подпункт: сохраняем его поля (📅, ✅…) и меняем только текст/галочку
+            ci = split_task(c.group(4))
+            if display_title(ci["desc"]) != text:
+                ci["desc"] = text
+            was = c.group(2) in "xX"
+            if sub.get("done") and not was:
+                ci["done"] = date.today().isoformat()
+            if not sub.get("done"):
+                ci["done"] = None
+            kids.append(ind + build_task("- [", "x" if sub.get("done") else " ", "] ", ci))
+        else:
+            kids.append(f"{ind}- [{'x' if sub.get('done') else ' '}] {text}")
+    lines[i:end] = [head] + kids
+    if not d.get("file"):
+        lines.append("")
+    write(p, lines)
     out({"ok": True})
 
 
@@ -677,7 +864,7 @@ def cmd_notify(*args):
         d = parse_date(it["date"])
         if not d:
             continue
-        url = obsidian_url(it["file"])
+        url = it.get("url") or obsidian_url(it["file"])
         urg = "critical" if it["priority"] == "high" else "normal"
         # 2. со временем: за час и в момент (для ⏰ и событий)
         if it["time"]:
@@ -690,7 +877,8 @@ def cmd_notify(*args):
                      urg, url)
         # 3. вечером накануне — о завтрашних событиях и срочных задачах
         if d == today + timedelta(days=1) and now.hour >= EVENING_HOUR and \
-                (it["kind"] == "event" or it["priority"] == "high" or it["time"]):
+                (it["kind"] == "event" or it["priority"] == "high" or it["time"]
+                 or it["file"] == rel(LMS_FILE)):
             once("eve:" + ident(it), f"Завтра: {it['title']}",
                  f"в {it['time']}" if it["time"] else "на завтра", urg, url)
 
@@ -723,15 +911,236 @@ def cmd_set(key, value):
         st = json.loads(STATE.read_text())
     except (OSError, ValueError):
         st = {}
-    st[key] = value
+    try:
+        value = json.loads(value)
+    except ValueError:
+        pass  # обычная строка
+    node = st
+    *path_, last = key.split(".")
+    for k in path_:
+        if not isinstance(node.get(k), dict):
+            node[k] = {}
+        node = node[k]
+    node[last] = value
     STATE.write_text(json.dumps(st, ensure_ascii=False))
     out({"ok": True})
+
+
+# ---------- LMS ТПУ (Moodle) ----------
+# Токен мобильного API Moodle получается один раз командой lms-login, пароль нигде не хранится.
+# Синхронизация берёт «события, требующие действия» (core_calendar_get_action_events_by_timesort):
+# Moodle сам убирает оттуда сданные задания, поэтому пропавшее из выдачи считаем сданным.
+
+def lms_state():
+    try:
+        return json.loads(LMS_STATE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def lms_save(st):
+    LMS_STATE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = LMS_STATE.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(st, f, ensure_ascii=False)
+    os.replace(tmp, LMS_STATE)
+
+
+def lms_flatten(args, prefix=""):
+    """{'a': [1, {'b': 2}]} -> [('a[0]', 1), ('a[1][b]', 2)] — так Moodle REST ждёт параметры."""
+    out_ = []
+    for k, v in (args.items() if isinstance(args, dict) else enumerate(args)):
+        key = f"{prefix}[{k}]" if prefix else str(k)
+        if isinstance(v, (dict, list)):
+            out_ += lms_flatten(v, key)
+        else:
+            out_.append((key, str(int(v)) if isinstance(v, bool) else str(v)))
+    return out_
+
+
+def lms_post(url, fields, timeout=40):
+    from urllib.parse import urlencode
+    from urllib.request import Request, urlopen
+    req = Request(url, data=urlencode(fields).encode(),
+                  headers={"User-Agent": "MoodleMobile", "Accept": "application/json"})
+    with urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+class LmsError(Exception):
+    pass
+
+
+def lms_call(st, fn, **args):
+    data = lms_post(f"{st['site']}/webservice/rest/server.php",
+                    [("wstoken", st["token"]), ("wsfunction", fn),
+                     ("moodlewsrestformat", "json")] + lms_flatten(args))
+    if isinstance(data, dict) and data.get("exception"):
+        raise LmsError(f"{data.get('errorcode', '')}: {data.get('message', '')}")
+    return data
+
+
+def cmd_lms_login():
+    import getpass
+    site = LMS_SITE.rstrip("/")
+    print(f"Вход в {site} — логин и пароль уходят только на этот сайт, сохраняется лишь токен.",
+          file=sys.stderr)
+    user = input("Логин: ").strip()
+    pwd = getpass.getpass("Пароль: ")
+    try:
+        r = lms_post(f"{site}/login/token.php",
+                     {"username": user, "password": pwd, "service": "moodle_mobile_app"})
+    except Exception as e:  # noqa: BLE001 — показываем любую сетевую ошибку как есть
+        out({"ok": False, "error": f"сайт не ответил: {e}"})
+        sys.exit(1)
+    if not r.get("token"):
+        out({"ok": False, "error": r.get("error") or r.get("errorcode") or "токен не выдан"})
+        sys.exit(1)
+    st = {"site": site, "token": r["token"]}
+    try:
+        info = lms_call(st, "core_webservice_get_site_info")
+        st.update(userid=info.get("userid"), fullname=info.get("fullname", ""))
+    except Exception:  # noqa: BLE001
+        pass
+    lms_save(st)
+    print(f"Готово{', ' + st['fullname'] if st.get('fullname') else ''}. Токен: {LMS_STATE}",
+          file=sys.stderr)
+    cmd_lms_sync("--force")
+
+
+def cmd_lms_logout():
+    try:
+        LMS_STATE.unlink()
+    except FileNotFoundError:
+        pass
+    out({"ok": True})
+
+
+def lms_clean(s):
+    s = html.unescape(re.sub(r"<[^>]+>", "", s or ""))
+    s = re.sub(r"[\[\]📅⏰✅🔁⏳🛫➕🔺⏫🔼🔽⏬]", "", s)   # не ломаем ссылку и поля Tasks
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def lms_fetch(st, now):
+    """Все незакрытые задания: 60 дней назад (просрочка) … 120 дней вперёд."""
+    events, after = [], 0
+    for _ in range(10):
+        args = {"timesortfrom": int((now - timedelta(days=60)).timestamp()),
+                "timesortto": int((now + timedelta(days=120)).timestamp()), "limitnum": 50}
+        if after:
+            args["aftereventid"] = after
+        page = lms_call(st, "core_calendar_get_action_events_by_timesort", **args).get("events", [])
+        events += page
+        if len(page) < 50:
+            break
+        after = page[-1]["id"]
+    tasks = {}
+    for e in events:
+        url = e.get("url") or f"{st['site']}/calendar/view.php?view=day&time={e.get('timesort')}"
+        when = datetime.fromtimestamp(e.get("timesort") or e.get("timestart"))
+        name = lms_clean(e.get("activityname") or e.get("name"))
+        course = lms_clean((e.get("course") or {}).get("fullname", ""))
+        if url not in tasks or when < tasks[url]["when"]:
+            tasks[url] = {"url": url, "when": when, "name": name or "Задание", "course": course}
+    return tasks
+
+
+def lms_line(t, prio="🔼"):
+    hm = t["when"].strftime("%H:%M")
+    title = f"[{t['name']}]({t['url']})" + ("" if hm in ("23:59", "00:00") else f" до {hm}")
+    if t["course"]:
+        title += f" — {t['course']}"
+    return f"- [ ] {title} {prio} 📅 {t['when'].date().isoformat()}".replace("  ", " ")
+
+
+def cmd_lms_sync(*args):
+    st = lms_state()
+    if not st.get("token"):
+        out({"ok": True, "skipped": "нет токена — выполните lms-login"})
+        return
+    now = datetime.now()
+    last = st.get("last_sync")
+    if "--force" not in args and last and \
+            now - datetime.fromisoformat(last) < timedelta(minutes=LMS_EVERY_MIN):
+        out({"ok": True, "skipped": "рано"})
+        return
+    try:
+        tasks = lms_fetch(st, now)
+    except LmsError as e:
+        repeat = st.get("error") == str(e)
+        st["error"] = str(e)
+        lms_save(st)
+        if "invalidtoken" in str(e) and not repeat:
+            notify("LMS ТПУ: токен недействителен", "Выполните obsidian-tasks.py lms-login", "normal")
+        out({"ok": False, "error": str(e)})
+        return
+    except Exception as e:  # noqa: BLE001 — сайт недоступен: файл не трогаем, попробуем позже
+        out({"ok": False, "error": f"сайт не ответил: {e}"})
+        return
+
+    first_run = not LMS_FILE.exists()
+    lines = read_lines(LMS_FILE) if not first_run else \
+        ["# LMS ТПУ", "", "Задания из stud.lms.tpu.ru — файл обновляет виджет «Планы».",
+         "Галочки, приоритеты и свои строки здесь можно менять: синхронизация их не трогает.", ""]
+    today = date.today()
+    seen, added, closed, moved = set(), [], 0, 0
+    keep = []
+    for line in lines:
+        m = TASK_RE.match(line)
+        link = MDLINK_RE.search(line) if m else None
+        if not (m and link and (link.group(2).startswith(st["site"]) or link.group(2) in tasks)):
+            keep.append(line)
+            continue
+        url = link.group(2)
+        info = split_task(m.group(4))
+        if url in seen:      # дубль — выкидываем
+            continue
+        seen.add(url)
+        t = tasks.get(url)
+        if m.group(2) in "xX":
+            if info["done"] and parse_date(info["done"]) and \
+                    parse_date(info["done"]) < today - timedelta(days=LMS_KEEP_DONE):
+                continue     # давно сдано — убираем
+        elif t is None:      # пропало из «требует действия» — значит сдано
+            info["done"] = today.isoformat()
+            line = build_task(m.group(1), "x", m.group(3), info)
+            closed += 1
+        elif info["due"] != t["when"].date().isoformat():
+            info["due"] = t["when"].date().isoformat()  # срок перенесли
+            line = build_task(m.group(1), m.group(2), m.group(3), info)
+            moved += 1
+        keep.append(line)
+    while keep and keep[-1] == "":
+        keep.pop()
+    for url, t in sorted(tasks.items(), key=lambda kv: kv[1]["when"]):
+        if url not in seen:
+            keep.append(lms_line(t))
+            added.append(t)
+    if added or closed or moved or first_run:
+        LMS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        write(LMS_FILE, keep + [""])
+    if added and not first_run:
+        for t in added[:5]:
+            notify(f"Новое задание: {t['name']}",
+                   f"{t['course']}\nСрок: {t['when'].strftime('%d.%m %H:%M')}", "normal", t["url"])
+        if len(added) > 5:
+            notify("LMS ТПУ", f"…и ещё {len(added) - 5} новых заданий", "normal")
+    elif added:
+        notify("LMS ТПУ подключена", f"Загружено заданий: {len(added)}", "normal",
+               obsidian_url(rel(LMS_FILE)))
+    st["last_sync"] = now.isoformat(timespec="seconds")
+    st.pop("error", None)
+    lms_save(st)
+    out({"ok": True, "added": len(added), "closed": closed, "moved": moved, "open": len(tasks)})
 
 
 if __name__ == "__main__":
     cmds = {"list": cmd_list, "range": cmd_range, "toggle": cmd_toggle, "delete": cmd_delete,
             "edit": cmd_edit, "add": cmd_add, "priority": cmd_priority, "open": cmd_open,
-            "daily": cmd_daily, "notify": cmd_notify, "pos": cmd_pos, "set": cmd_set}
+            "daily": cmd_daily, "notify": cmd_notify, "pos": cmd_pos, "set": cmd_set, "save": cmd_save,
+            "lms-login": cmd_lms_login, "lms-sync": cmd_lms_sync, "lms-logout": cmd_lms_logout}
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         out({"ok": False, "error": "команды: " + ", ".join(cmds)})
         sys.exit(1)
