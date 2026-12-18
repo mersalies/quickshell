@@ -67,6 +67,7 @@ LMS_KEEP_DONE = 14     # сколько дней держать сданные �
 HORIZON = 7            # дней вперёд в виджете
 SUMMARY_HOUR = 8       # утренняя сводка — первый запуск после этого часа
 EVENING_HOUR = 20      # вечером накануне — напоминание о завтрашнем важном
+DEADLINE_HOURS = 2      # второе напоминание — за столько часов до дедлайна
 BEFORE_MIN = 60        # за сколько минут предупреждать о событии со временем
 
 SKIP_DIRS = {".obsidian", ".trash", ".git", ".cursor", "node_modules", "Templates"}
@@ -77,7 +78,8 @@ DAILY_RE = re.compile(r"^(\d{2})-(\d{2})-(\d{4})\.md$")
 DUE_RE = re.compile(r"\s*📅\s*(\d{4}-\d{2}-\d{2})")
 DONE_RE = re.compile(r"\s*✅\s*(\d{4}-\d{2}-\d{2})")
 REMIND_RE = re.compile(r"\s*⏰\s*(\d{4}-\d{2}-\d{2})\s+(\d{1,2}:\d{2})")
-RECUR_RE = re.compile(r"\s*🔁\s*([^📅⏳🛫➕✅⏰🔺⏫🔼🔽⏬🆔⛔]+)")
+END_RE = re.compile(r"\s*⌛\s*(\d{1,2}:\d{2})")   # до скольки (конец), ЧЧ:ММ
+RECUR_RE = re.compile(r"\s*🔁\s*([^📅⏳🛫➕✅⏰⌛🔺⏫🔼🔽⏬🆔⛔]+)")
 PRIO_RE = re.compile(r"\s*(🔺|⏫|🔼|🔽|⏬)️?")
 OTHER_RE = re.compile(r"\s*(⏳|🛫|➕)\s*\d{4}-\d{2}-\d{2}")
 
@@ -153,7 +155,10 @@ def vault_path(path):
 
 def split_task(text):
     """Текст задачи -> словарь: описание и метаданные по отдельности."""
-    t = {"prio": None, "due": None, "remind": None, "recur": None, "done": None, "other": []}
+    t = {"prio": None, "due": None, "remind": None, "end": None, "recur": None, "done": None, "other": []}
+    m = END_RE.search(text)
+    if m:
+        t["end"] = m.group(1).zfill(5)
     m = PRIO_RE.search(text)
     if m:
         t["prio"] = PRIO_EMOJI[m.group(1)]
@@ -171,7 +176,7 @@ def split_task(text):
         t["done"] = m.group(1)
     t["other"] = [m.group(0).strip() for m in OTHER_RE.finditer(text)]
     desc = text
-    for rx in (PRIO_RE, DUE_RE, REMIND_RE, RECUR_RE, DONE_RE, OTHER_RE):
+    for rx in (PRIO_RE, DUE_RE, REMIND_RE, END_RE, RECUR_RE, DONE_RE, OTHER_RE):
         desc = rx.sub("", desc)
     t["desc"] = re.sub(r"\s+", " ", desc).strip()
     return t
@@ -187,6 +192,8 @@ def build_task(prefix, state, close, t):
     parts += t["other"]
     if t["remind"]:
         parts.append(f"⏰ {t['remind'][0]} {t['remind'][1]}")
+    if t.get("end"):
+        parts.append(f"⌛ {t['end']}")
     if t["due"]:
         parts.append(f"📅 {t['due']}")
     if t["done"]:
@@ -434,6 +441,7 @@ def collect(first, last, overdue_from_explicit=True):
                 "kind": "event", "title": title, "date": d.isoformat(), "time": time,
                 "done": meta.get("completed") == "true", "file": rel(p), "line": -1,
                 "raw": "", "source": "Календарь", "recur": "",
+                "end": "" if meta.get("allDay") == "true" else meta.get("endTime", ""),
                 "priority": PRIO_WORDS.get(meta.get("priority", "").lower(), "low"),
             })
 
@@ -476,6 +484,7 @@ def collect(first, last, overdue_from_explicit=True):
                 "source": source, "priority": info["prio"] or "low",
                 "recur": recur_label(info["recur"]),
                 "remind": " ".join(info["remind"]) if info["remind"] else "",
+                "end": info["end"] or "",
                 "url": link.group(2) if link else "",
                 "desc": info["desc"], "due": info["due"] or "", "recurRule": info["recur"] or "",
                 "subs": subs, "note": note,
@@ -684,13 +693,16 @@ def cmd_save(payload):
     if not title:
         return out({"ok": False, "error": "нужен заголовок"})
     # в заголовке не должно быть полей Tasks — иначе они «прилипнут» к метаданным
-    title = re.sub(r"[📅⏰✅🔁⏳🛫➕🔺⏫🔼🔽⏬]", "", title).strip()
+    title = re.sub(r"[📅⏰⌛✅🔁⏳🛫➕🔺⏫🔼🔽⏬]", "", title).strip()
     due = d.get("date") or None
     if due and not parse_date(due):
         return out({"ok": False, "error": "дата в формате ГГГГ-ММ-ДД"})
     tm = parse_time(d.get("time", "")) if d.get("time") else None
     if d.get("time") and not tm:
         return out({"ok": False, "error": "время в формате ЧЧ:ММ"})
+    end_t = parse_time(d.get("end", "")) if d.get("end") else None
+    if d.get("end") and not end_t:
+        return out({"ok": False, "error": "«до» в формате ЧЧ:ММ"})
     recur = (d.get("recur") or "").strip() or None
     if recur and not due and not tm:
         due = date.today().isoformat()
@@ -705,12 +717,12 @@ def cmd_save(payload):
     else:
         p, lines = TODO_FILE, todo_lines()
         prefix, state, close = "- [", " ", "] "
-        info = {"desc": "", "prio": None, "due": None, "remind": None, "recur": None, "done": None, "other": []}
+        info = {"desc": "", "prio": None, "due": None, "remind": None, "end": None, "recur": None, "done": None, "other": []}
         lines.append("")
         i = end = len(lines) - 1
         end = i + 1
     old_due, old_remind = info["due"], info["remind"]
-    info.update(desc=title, prio=prio, recur=recur, due=due)
+    info.update(desc=title, prio=prio, recur=recur, due=due, end=end_t)
     if not tm:
         info["remind"] = None
     elif old_remind and old_remind[1] == tm and old_due == due:
@@ -875,10 +887,24 @@ def cmd_notify(*args):
             if at <= now < at + timedelta(minutes=30):
                 once("at:" + ident(it), f"⏰ {it['title']}", "Сейчас" + (f" · {it['recur']}" if it["recur"] else ""),
                      urg, url)
+        # 2б. дедлайн: за сутки и за DEADLINE_HOURS часа (конец — «до», иначе время; без времени — конец дня)
+        if not it["done"]:
+            dl_t = it.get("end") or it["time"]
+            dl = datetime.combine(d, datetime.strptime(dl_t, "%H:%M").time()) if dl_t \
+                else datetime.combine(d, datetime.min.time()) + timedelta(days=1)
+            when = f"до {dl_t}" if dl_t else "сегодня"
+            if dl - timedelta(hours=DEADLINE_HOURS) <= now < dl and dl_t:
+                once("dl2:" + ident(it), f"Через {max(1, int((dl - now).total_seconds() // 60 + 1))} мин дедлайн: {it['title']}",
+                     f"{when}", "critical", url)
+            else:
+                start = dl - timedelta(hours=24) if dl_t else \
+                    datetime.combine(d - timedelta(days=1), datetime.min.time()) + timedelta(hours=EVENING_HOUR)
+                if start <= now < (dl - timedelta(hours=DEADLINE_HOURS) if dl_t else dl):
+                    once("dl24:" + ident(it), f"Завтра дедлайн: {it['title']}" if d > today else f"Сегодня дедлайн: {it['title']}",
+                         f"до {dl_t}" if dl_t else d.strftime("%d.%m"), urg, url)
         # 3. вечером накануне — о завтрашних событиях и срочных задачах
         if d == today + timedelta(days=1) and now.hour >= EVENING_HOUR and \
-                (it["kind"] == "event" or it["priority"] == "high" or it["time"]
-                 or it["file"] == rel(LMS_FILE)):
+                it["kind"] == "event":
             once("eve:" + ident(it), f"Завтра: {it['title']}",
                  f"в {it['time']}" if it["time"] else "на завтра", urg, url)
 

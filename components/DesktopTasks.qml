@@ -24,6 +24,12 @@ Scope {
     property bool loaded: false
 
     // --- настройки (state/desktop-widget.json) ---
+    property real fontScale: 1.0        // масштаб текста виджета и окна редактора
+    function fs(n) { return Math.max(7, Math.round(n * fontScale)) }
+    function setFontScale(v) {
+        fontScale = Math.round(v * 100) / 100
+        Quickshell.execDetached(["python3", script, "set", "fontScale", String(fontScale)])
+    }
     property bool split: false          // отдельные карточки «Планы» и «Дела»
     property var cards: ({})            // { main|plans|todos: {x, y, screen, collapsed, width, height, opacity} }
     readonly property var cardDefaults: ({
@@ -195,6 +201,7 @@ Scope {
                         w.cards = c
                         w.split = st.split === true
                         if (st.weekLayout) w.weekLayout = st.weekLayout
+                        if (st.fontScale) w.fontScale = st.fontScale
                         w.loaded = true
                     }
                 } catch (e) { w.errorText = "не удалось прочитать хранилище" }

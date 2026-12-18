@@ -39,6 +39,7 @@ Rectangle {
         var remindDate = item.remind ? item.remind.split(" ")[0] : ""
         date = item.isNew ? (item.date || "") : (item.due || remindDate || "")
         timeIn.text = item.isNew ? "" : (item.remind ? item.remind.split(" ")[1] : "")
+        endIn.text = item.isNew ? "" : (item.end || "")
         prio = item.isNew ? "low" : (item.priority || "low")
         recur = item.isNew ? "" : (item.recurRule || "")
         var known = false
@@ -61,7 +62,7 @@ Rectangle {
             var s = subsModel.get(i)
             if (s.text.trim() !== "") subs.push({ text: s.text.trim(), done: s.done, raw: s.raw || "" })
         }
-        var p = { title: titleIn.text.trim(), date: date, time: timeIn.text.trim(), prio: prio,
+        var p = { title: titleIn.text.trim(), date: date, time: timeIn.text.trim(), end: endIn.text.trim(), prio: prio,
                   recur: recur, note: noteIn.text, subs: subs }
         if (!isNew) { p.file = item.file; p.line = item.line; p.raw = item.raw }
         tw.run(["save", JSON.stringify(p)])
@@ -97,14 +98,14 @@ Rectangle {
             Text {
                 text: ed.isNew ? "󰐕  Новое дело" : "󰏫  Изменить"
                 color: tw.fg
-                font { family: tw.fontName; pixelSize: 14; bold: true }
+                font { family: tw.fontName; pixelSize: tw.fs(14); bold: true }
             }
             Item { Layout.fillWidth: true }
             Text {
                 visible: !ed.isNew && !!ed.item && !!ed.item.file
                 text: "󰈙 " + (ed.item && ed.item.source ? ed.item.source : "")
                 color: srcMa.containsMouse ? tw.accent : tw.dim
-                font { family: tw.fontName; pixelSize: 10 }
+                font { family: tw.fontName; pixelSize: tw.fs(10) }
                 MouseArea {
                     id: srcMa
                     anchors.fill: parent; hoverEnabled: true
@@ -115,7 +116,7 @@ Rectangle {
             Text {
                 text: "󰅖"
                 color: closeMa.containsMouse ? tw.danger : tw.dim
-                font { family: tw.fontName; pixelSize: 15 }
+                font { family: tw.fontName; pixelSize: tw.fs(15) }
                 MouseArea {
                     id: closeMa
                     anchors.fill: parent; anchors.margins: -4
@@ -136,7 +137,7 @@ Rectangle {
                 anchors { fill: parent; leftMargin: 10; rightMargin: 10 }
                 verticalAlignment: TextInput.AlignVCenter
                 color: tw.fg
-                font { family: tw.fontName; pixelSize: 13; bold: true }
+                font { family: tw.fontName; pixelSize: tw.fs(13); bold: true }
                 clip: true
                 selectByMouse: true
                 Text {
@@ -175,7 +176,7 @@ Rectangle {
                     Layout.fillWidth: true
                     Text {
                         text: "󰅁"; color: prevMa.containsMouse ? tw.accent : tw.dim
-                        font { family: tw.fontName; pixelSize: 14 }
+                        font { family: tw.fontName; pixelSize: tw.fs(14) }
                         MouseArea { id: prevMa; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                             onClicked: ed.calMonth = new Date(ed.calMonth.getFullYear(), ed.calMonth.getMonth() - 1, 1) }
                     }
@@ -185,11 +186,11 @@ Rectangle {
                         text: ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь",
                                "Октябрь", "Ноябрь", "Декабрь"][ed.calMonth.getMonth()] + " " + ed.calMonth.getFullYear()
                         color: tw.fg
-                        font { family: tw.fontName; pixelSize: 11; bold: true }
+                        font { family: tw.fontName; pixelSize: tw.fs(11); bold: true }
                     }
                     Text {
                         text: "󰅂"; color: nextMa.containsMouse ? tw.accent : tw.dim
-                        font { family: tw.fontName; pixelSize: 14 }
+                        font { family: tw.fontName; pixelSize: tw.fs(14) }
                         MouseArea { id: nextMa; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                             onClicked: ed.calMonth = new Date(ed.calMonth.getFullYear(), ed.calMonth.getMonth() + 1, 1) }
                     }
@@ -208,7 +209,7 @@ Rectangle {
                             verticalAlignment: Text.AlignVCenter
                             text: modelData
                             color: tw.dim
-                            font { family: tw.fontName; pixelSize: 9 }
+                            font { family: tw.fontName; pixelSize: tw.fs(9) }
                         }
                     }
                     Repeater {
@@ -234,7 +235,7 @@ Rectangle {
                                 text: parent.d.getDate()
                                 color: parent.sel ? tw.bg : (parent.inMonth ? (parent.iso < tw.today ? tw.dim : tw.fg)
                                                                             : Qt.rgba(tw.dim.r, tw.dim.g, tw.dim.b, 0.5))
-                                font { family: tw.fontName; pixelSize: 11; bold: parent.sel || parent.isToday }
+                                font { family: tw.fontName; pixelSize: tw.fs(11); bold: parent.sel || parent.isToday }
                             }
                             MouseArea {
                                 id: cellMa
@@ -263,7 +264,7 @@ Rectangle {
                     anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
                     verticalAlignment: TextInput.AlignVCenter
                     color: tw.fg
-                    font { family: tw.fontName; pixelSize: 12 }
+                    font { family: tw.fontName; pixelSize: tw.fs(12) }
                     maximumLength: 5
                     validator: RegularExpressionValidator { regularExpression: /^([01]?\d|2[0-3])?(:[0-5]?\d?)?$/ }
                     Text {
@@ -277,12 +278,36 @@ Rectangle {
                     Keys.onEscapePressed: tw.closeEditor()
                 }
             }
+            Label { text: "до"; Layout.leftMargin: 4 }
+            Field {
+                implicitWidth: 70
+                implicitHeight: 26
+                focused: endIn.activeFocus
+                TextInput {
+                    id: endIn
+                    anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
+                    verticalAlignment: TextInput.AlignVCenter
+                    color: tw.fg
+                    font { family: tw.fontName; pixelSize: tw.fs(12) }
+                    maximumLength: 5
+                    validator: RegularExpressionValidator { regularExpression: /^([01]?\d|2[0-3])?(:[0-5]?\d?)?$/ }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: !endIn.text
+                        text: "ЧЧ:ММ"
+                        color: tw.dim
+                        font: endIn.font
+                    }
+                    Keys.onReturnPressed: ed.save()
+                    Keys.onEscapePressed: tw.closeEditor()
+                }
+            }
             Text {
                 Layout.fillWidth: true
-                text: timeIn.text ? "напомню в это время" : "без напоминания"
+                text: endIn.text ? "дедлайн · напомню за сутки и за 2 ч" : (timeIn.text ? "напомню в это время" : "без напоминания")
                 color: tw.dim
                 elide: Text.ElideRight
-                font { family: tw.fontName; pixelSize: 9 }
+                font { family: tw.fontName; pixelSize: tw.fs(9) }
             }
         }
         RowLayout {
@@ -306,7 +331,7 @@ Rectangle {
                         anchors.centerIn: parent
                         text: modelData.label
                         color: parent.on ? tw.bg : parent.pc
-                        font { family: tw.fontName; pixelSize: 10; bold: parent.on }
+                        font { family: tw.fontName; pixelSize: tw.fs(10); bold: parent.on }
                     }
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: ed.prio = modelData.key }
                 }
@@ -345,7 +370,7 @@ Rectangle {
                 id: noteIn
                 anchors { left: parent.left; right: parent.right; top: parent.top; margins: 7; leftMargin: 10; rightMargin: 10 }
                 color: tw.fg
-                font { family: tw.fontName; pixelSize: 12 }
+                font { family: tw.fontName; pixelSize: tw.fs(12) }
                 wrapMode: TextEdit.Wrap
                 selectByMouse: true
                 Text {
@@ -371,7 +396,7 @@ Rectangle {
             Text {
                 text: "󰐕 подпункт"
                 color: addSubMa.containsMouse ? tw.accent : tw.dim
-                font { family: tw.fontName; pixelSize: 10 }
+                font { family: tw.fontName; pixelSize: tw.fs(10) }
                 MouseArea { id: addSubMa; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: ed.addSub() }
             }
         }
@@ -394,7 +419,7 @@ Rectangle {
                         color: subRow.done ? tw.accent : "transparent"
                         border.width: 1.5
                         border.color: subRow.done ? tw.accent : tw.dim
-                        Text { anchors.centerIn: parent; visible: subRow.done; text: "󰄬"; color: tw.bg; font { family: tw.fontName; pixelSize: 10 } }
+                        Text { anchors.centerIn: parent; visible: subRow.done; text: "󰄬"; color: tw.bg; font { family: tw.fontName; pixelSize: tw.fs(10) } }
                         MouseArea { anchors.fill: parent; anchors.margins: -4; cursorShape: Qt.PointingHandCursor
                             onClicked: subsModel.setProperty(subRow.index, "done", !subRow.done) }
                     }
@@ -408,7 +433,7 @@ Rectangle {
                             verticalAlignment: TextInput.AlignVCenter
                             text: subRow.text
                             color: subRow.done ? tw.dim : tw.fg
-                            font { family: tw.fontName; pixelSize: 12; strikeout: subRow.done }
+                            font { family: tw.fontName; pixelSize: tw.fs(12); strikeout: subRow.done }
                             clip: true
                             selectByMouse: true
                             onTextEdited: subsModel.setProperty(subRow.index, "text", text)
@@ -429,7 +454,7 @@ Rectangle {
                     Text {
                         text: "󰅖"
                         color: rmMa.containsMouse ? tw.danger : tw.dim
-                        font { family: tw.fontName; pixelSize: 12 }
+                        font { family: tw.fontName; pixelSize: tw.fs(12) }
                         MouseArea { id: rmMa; anchors.fill: parent; anchors.margins: -3; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                             onClicked: subsModel.remove(subRow.index) }
                     }
@@ -439,7 +464,7 @@ Rectangle {
                 visible: subsModel.count === 0
                 text: "нет — нажми «󰐕 подпункт», Enter добавляет следующий"
                 color: Qt.rgba(tw.dim.r, tw.dim.g, tw.dim.b, 0.7)
-                font { family: tw.fontName; pixelSize: 10 }
+                font { family: tw.fontName; pixelSize: tw.fs(10) }
             }
         }
 
@@ -461,7 +486,7 @@ Rectangle {
             Text {
                 text: "Ctrl+Enter"
                 color: Qt.rgba(tw.dim.r, tw.dim.g, tw.dim.b, 0.7)
-                font { family: tw.fontName; pixelSize: 9 }
+                font { family: tw.fontName; pixelSize: tw.fs(9) }
             }
             Button { label: "отмена"; onClicked: tw.closeEditor() }
             Button { label: "сохранить"; primary: true; onClicked: ed.save() }
@@ -471,7 +496,7 @@ Rectangle {
     // ---------- компоненты ----------
     component Label: Text {
         color: ed.tw.dim
-        font { family: ed.tw.fontName; pixelSize: 10; bold: true; capitalization: Font.AllUppercase; letterSpacing: 0.5 }
+        font { family: ed.tw.fontName; pixelSize: ed.tw.fs(10); bold: true; capitalization: Font.AllUppercase; letterSpacing: 0.5 }
     }
 
     component Field: Rectangle {
@@ -495,7 +520,7 @@ Rectangle {
             anchors.centerIn: parent
             text: label
             color: on ? ed.tw.bg : ed.tw.fg
-            font { family: ed.tw.fontName; pixelSize: 10; bold: on }
+            font { family: ed.tw.fontName; pixelSize: ed.tw.fs(10); bold: on }
         }
         MouseArea { id: pillMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: parent.clicked() }
     }
@@ -515,7 +540,7 @@ Rectangle {
             anchors.centerIn: parent
             text: label
             color: primary ? ed.tw.bg : (danger ? ed.tw.danger : ed.tw.fg)
-            font { family: ed.tw.fontName; pixelSize: 11; bold: primary }
+            font { family: ed.tw.fontName; pixelSize: ed.tw.fs(11); bold: primary }
         }
         MouseArea { id: btnMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: parent.clicked() }
     }

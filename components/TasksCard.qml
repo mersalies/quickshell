@@ -150,21 +150,21 @@ PanelWindow {
                     Text {
                         text: cw.showPlans ? "󰃭" : "󰄲"
                         color: tw.accent
-                        font { family: tw.fontName; pixelSize: 18 }
+                        font { family: tw.fontName; pixelSize: tw.fs(18) }
                     }
                     ColumnLayout {
                         spacing: 0
                         Text {
                             text: cw.title
                             color: tw.fg
-                            font { family: tw.fontName; pixelSize: 14; bold: true }
+                            font { family: tw.fontName; pixelSize: tw.fs(14); bold: true }
                         }
                         Text {
                             visible: tw.today !== ""
                             text: tw.today ? (tw.wdays[tw.parseIso(tw.today).getDay()] + ", "
                                   + tw.parseIso(tw.today).getDate() + " " + tw.months[tw.parseIso(tw.today).getMonth()]) : ""
                             color: tw.dim
-                            font { family: tw.fontName; pixelSize: 10 }
+                            font { family: tw.fontName; pixelSize: tw.fs(10) }
                         }
                     }
                     Item { Layout.fillWidth: true }
@@ -173,7 +173,7 @@ PanelWindow {
                         text: cw.showPlans ? (tw.count("today") > 0 ? tw.count("today") + " на сегодня" : "")
                                            : (tw.openTodos > 0 ? tw.openTodos + " дел" : "")
                         color: tw.accent
-                        font { family: tw.fontName; pixelSize: 11 }
+                        font { family: tw.fontName; pixelSize: tw.fs(11) }
                     }
                     IconBtn { visible: cw.showTodos; icon: "󰐕"; tip: "Новое дело"; onClicked: tw.newItem(cw.key, "") }
                     IconBtn { icon: "󰠮"; tip: "Сегодняшний дневник"; onClicked: Quickshell.execDetached(["python3", tw.script, "daily"]) }
@@ -208,7 +208,7 @@ PanelWindow {
                             Layout.preferredWidth: 64
                             text: "Размер"
                             color: tw.dim
-                            font { family: tw.fontName; pixelSize: 11 }
+                            font { family: tw.fontName; pixelSize: tw.fs(11) }
                         }
                         Text {
                             Layout.fillWidth: true
@@ -216,12 +216,12 @@ PanelWindow {
                             text: (cw.c.width > 0 ? cw.c.width : "авто") + " × " + (cw.c.height > 0 ? cw.c.height : "авто")
                                   + "  ·  тяни за край карточки"
                             color: tw.fg
-                            font { family: tw.fontName; pixelSize: 10 }
+                            font { family: tw.fontName; pixelSize: tw.fs(10) }
                         }
                         IconBtn {
                             icon: "󰑓"; tip: "Размер по содержимому"
                             opacity: cw.c.width === 0 && cw.c.height === 0 ? 0.3 : 1
-                            font.pixelSize: 13
+                            font.pixelSize: tw.fs(13)
                             onClicked: tw.saveCard(cw.key, { width: 0, height: 0 })
                         }
                     }
@@ -232,6 +232,13 @@ PanelWindow {
                         valueText: Math.round(value * 100) + "%"
                         onCommitted: v => tw.saveCard(cw.key, { opacity: Math.round(v * 100) / 100 })
                     }
+                    SettingSlider {
+                        label: "Текст"; from: 0.8; to: 1.6; step: 0.05
+                        value: tw.fontScale
+                        showReset: false
+                        valueText: Math.round(value * 100) + "%"
+                        onCommitted: v => tw.setFontScale(v)
+                    }
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 8
@@ -239,7 +246,7 @@ PanelWindow {
                             Layout.preferredWidth: 64
                             text: "Вид"
                             color: tw.dim
-                            font { family: tw.fontName; pixelSize: 11 }
+                            font { family: tw.fontName; pixelSize: tw.fs(11) }
                         }
                         Segmented {
                             options: [{ key: "one", label: "одна карточка" }, { key: "split", label: "󰕰 отдельные" }]
@@ -254,7 +261,7 @@ PanelWindow {
                         text: tw.split ? "«Планы» и «Дела» — отдельные карточки: двигай и настраивай каждую."
                                        : "Разделить на «Планы» (дедлайны, неделя) и «Дела» с заметками."
                         color: tw.dim
-                        font { family: tw.fontName; pixelSize: 10 }
+                        font { family: tw.fontName; pixelSize: tw.fs(10) }
                     }
                 }
             }
@@ -280,7 +287,7 @@ PanelWindow {
                 Text {
                     text: tw.weekTitle
                     color: tw.weekOffset === 0 ? tw.fg : tw.accent
-                    font { family: tw.fontName; pixelSize: 12; bold: true }
+                    font { family: tw.fontName; pixelSize: tw.fs(12); bold: true }
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: tw.weekOffset = 0 }
                 }
                 IconBtn { icon: "󰅂"; onClicked: tw.weekOffset++ }
@@ -335,7 +342,7 @@ PanelWindow {
                                     leftPadding: 8
                                     text: "—"
                                     color: Qt.rgba(tw.dim.r, tw.dim.g, tw.dim.b, 0.6)
-                                    font { family: tw.fontName; pixelSize: 11 }
+                                    font { family: tw.fontName; pixelSize: tw.fs(11) }
                                 }
                                 Repeater {
                                     model: dayBlock.modelData.items
@@ -388,7 +395,7 @@ PanelWindow {
                                         horizontalAlignment: Text.AlignHCenter
                                         text: dayCol.picked ? "день выбран" : "свободно"
                                         color: Qt.rgba(tw.dim.r, tw.dim.g, tw.dim.b, 0.6)
-                                        font { family: tw.fontName; pixelSize: 10 }
+                                        font { family: tw.fontName; pixelSize: tw.fs(10) }
                                     }
                                     Repeater {
                                         model: dayCol.modelData.items
@@ -417,7 +424,7 @@ PanelWindow {
                             horizontalAlignment: Text.AlignHCenter
                             text: "На эти дни ничего нет"
                             color: tw.dim
-                            font { family: tw.fontName; pixelSize: 12 }
+                            font { family: tw.fontName; pixelSize: tw.fs(12) }
                         }
                         Repeater {
                             model: cw.showPlans && !cw.weekMode ? tw.visibleDeadlines : []
@@ -446,13 +453,13 @@ PanelWindow {
                             anchors.verticalCenter: parent.verticalCenter
                             text: "󰄲  Дела и напоминания"
                             color: tw.fg
-                            font { family: tw.fontName; pixelSize: 12; bold: true }
+                            font { family: tw.fontName; pixelSize: tw.fs(12); bold: true }
                         }
                         Text {
                             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                             text: tw.openTodos
                             color: tw.dim
-                            font { family: tw.fontName; pixelSize: 11 }
+                            font { family: tw.fontName; pixelSize: tw.fs(11) }
                         }
                     }
                     Column {
@@ -466,7 +473,7 @@ PanelWindow {
                             horizontalAlignment: Text.AlignHCenter
                             text: "Пусто, добавь первое дело ниже"
                             color: tw.dim
-                            font { family: tw.fontName; pixelSize: 12 }
+                            font { family: tw.fontName; pixelSize: tw.fs(12) }
                         }
                         Repeater {
                             model: cw.showTodos ? tw.todos : []
@@ -494,7 +501,7 @@ PanelWindow {
                 RowLayout {
                     anchors { fill: parent; leftMargin: 10; rightMargin: 6 }
                     spacing: 6
-                    Text { text: "󰐕"; color: tw.accent; font { family: tw.fontName; pixelSize: 14 } }
+                    Text { text: "󰐕"; color: tw.accent; font { family: tw.fontName; pixelSize: tw.fs(14) } }
                     // выбранный день (клик по дню в неделе); ✕ — снять
                     Rectangle {
                         visible: tw.pickedDay !== ""
@@ -507,7 +514,7 @@ PanelWindow {
                             anchors.centerIn: parent
                             text: tw.pickedDay ? tw.shortDay(tw.pickedDay) + "  ✕" : ""
                             color: tw.bg
-                            font { family: tw.fontName; pixelSize: 10; bold: true }
+                            font { family: tw.fontName; pixelSize: tw.fs(10); bold: true }
                         }
                         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: tw.pickedDay = "" }
                     }
@@ -515,7 +522,7 @@ PanelWindow {
                         id: addInput
                         Layout.fillWidth: true
                         color: tw.fg
-                        font { family: tw.fontName; pixelSize: 12 }
+                        font { family: tw.fontName; pixelSize: tw.fs(12) }
                         clip: true
                         selectByMouse: true
                         Text {
@@ -544,7 +551,7 @@ PanelWindow {
                             anchors.centerIn: parent
                             text: "󰏫 подробно"
                             color: moreMa.containsMouse ? tw.bg : tw.dim
-                            font { family: tw.fontName; pixelSize: 10 }
+                            font { family: tw.fontName; pixelSize: tw.fs(10) }
                         }
                         MouseArea {
                             id: moreMa
@@ -563,7 +570,7 @@ PanelWindow {
                 wrapMode: Text.Wrap
                 text: "󰀦 " + tw.errorText
                 color: tw.danger
-                font { family: tw.fontName; pixelSize: 11 }
+                font { family: tw.fontName; pixelSize: tw.fs(11) }
             }
         }
 
@@ -635,7 +642,7 @@ PanelWindow {
         signal clicked()
         text: icon
         color: ma.containsMouse ? cw.tw.accent : cw.tw.dim
-        font { family: cw.tw.fontName; pixelSize: 15 }
+        font { family: cw.tw.fontName; pixelSize: cw.tw.fs(15) }
         MouseArea {
             id: ma
             anchors.fill: parent
@@ -717,7 +724,7 @@ PanelWindow {
             anchors.centerIn: parent
             text: label + (n > 0 ? " " + n : "")
             color: active ? cw.tw.bg : (warn ? cw.tw.danger : cw.tw.fg)
-            font { family: cw.tw.fontName; pixelSize: 11; bold: active }
+            font { family: cw.tw.fontName; pixelSize: cw.tw.fs(11); bold: active }
         }
         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: cw.tw.filter = key }
     }
@@ -747,7 +754,7 @@ PanelWindow {
                         anchors.centerIn: parent
                         text: modelData.label
                         color: parent.on ? cw.tw.bg : cw.tw.dim
-                        font { family: cw.tw.fontName; pixelSize: 10; bold: parent.on }
+                        font { family: cw.tw.fontName; pixelSize: cw.tw.fs(10); bold: parent.on }
                     }
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: picked(modelData.key) }
                 }
@@ -777,7 +784,7 @@ PanelWindow {
             Layout.preferredWidth: 64
             text: ss.label
             color: cw.tw.dim
-            font { family: cw.tw.fontName; pixelSize: 11 }
+            font { family: cw.tw.fontName; pixelSize: cw.tw.fs(11) }
         }
         Item {
             id: track
@@ -815,14 +822,14 @@ PanelWindow {
             horizontalAlignment: Text.AlignRight
             text: ss.dragging ? (ss.to <= 1 ? Math.round(ss.live * 100) + "%" : Math.round(ss.live) + " px") : ss.valueText
             color: cw.tw.fg
-            font { family: cw.tw.fontName; pixelSize: 10 }
+            font { family: cw.tw.fontName; pixelSize: cw.tw.fs(10) }
         }
         Text {
             visible: ss.showReset
             opacity: ss.isAuto ? 0.3 : 1
             text: "󰑓"
             color: resetMa.containsMouse ? cw.tw.accent : cw.tw.dim
-            font { family: cw.tw.fontName; pixelSize: 13 }
+            font { family: cw.tw.fontName; pixelSize: cw.tw.fs(13) }
             MouseArea {
                 id: resetMa
                 anchors.fill: parent; anchors.margins: -3
@@ -848,9 +855,19 @@ PanelWindow {
         readonly property int subsDone: { var n = 0; for (var i = 0; i < subs.length; i++) if (subs[i].done) n++; return n }
         implicitHeight: mainRow.implicitHeight + (open ? bodyBox.implicitHeight + 4 : 0)
         radius: 8
-        color: rowHover.hovered ? Qt.rgba(cw.tw.fg.r, cw.tw.fg.g, cw.tw.fg.b, 0.06) : "transparent"
+        readonly property bool important: item.priority === "high" && !item.done
+        color: rowHover.hovered ? Qt.rgba(cw.tw.fg.r, cw.tw.fg.g, cw.tw.fg.b, 0.08)
+               : (important ? Qt.rgba(root.prioColors.high.r, root.prioColors.high.g, root.prioColors.high.b, 0.13) : "transparent")
 
         HoverHandler { id: rowHover }
+
+        // полоска слева у срочных дел
+        Rectangle {
+            visible: row.important
+            anchors { left: parent.left; top: parent.top; bottom: parent.bottom; topMargin: 4; bottomMargin: 4 }
+            width: 3; radius: 2
+            color: root.prioColors.high
+        }
 
         RowLayout {
             id: mainRow
@@ -872,7 +889,7 @@ PanelWindow {
                     visible: row.item.done
                     text: "󰄬"
                     color: cw.tw.bg
-                    font { family: cw.tw.fontName; pixelSize: 11 }
+                    font { family: cw.tw.fontName; pixelSize: cw.tw.fs(11) }
                 }
                 MouseArea {
                     anchors.fill: parent
@@ -899,7 +916,7 @@ PanelWindow {
                     width: parent.width
                     text: row.item.title
                     color: row.item.done ? cw.tw.dim : (titleMa.containsMouse ? cw.tw.accent : cw.tw.fg)
-                    font { family: cw.tw.fontName; pixelSize: 12; strikeout: row.item.done }
+                    font { family: cw.tw.fontName; pixelSize: cw.tw.fs(12); bold: row.important; strikeout: row.item.done }
                     elide: Text.ElideRight
                     maximumLineCount: 2
                     wrapMode: Text.Wrap
@@ -921,7 +938,7 @@ PanelWindow {
                            row.note ? "󰆈" : ""].filter(function(x) { return x }).join("  ·  ")
                     color: cw.tw.dim
                     elide: Text.ElideRight
-                    font { family: cw.tw.fontName; pixelSize: 9 }
+                    font { family: cw.tw.fontName; pixelSize: cw.tw.fs(9) }
                 }
             }
 
@@ -930,7 +947,7 @@ PanelWindow {
                 visible: row.hasBody && !row.compact
                 text: row.open ? "󰅃" : "󰅀"
                 color: expMa.containsMouse ? cw.tw.accent : cw.tw.dim
-                font { family: cw.tw.fontName; pixelSize: 12 }
+                font { family: cw.tw.fontName; pixelSize: cw.tw.fs(12) }
                 MouseArea {
                     id: expMa
                     anchors.fill: parent; anchors.margins: -3
@@ -950,7 +967,7 @@ PanelWindow {
                     return s
                 }
                 color: row.item.done ? cw.tw.dim : (row.diff < 0 ? cw.tw.danger : (row.diff === 0 ? cw.tw.accent : cw.tw.dim))
-                font { family: cw.tw.fontName; pixelSize: 10 }
+                font { family: cw.tw.fontName; pixelSize: cw.tw.fs(10) }
             }
 
             // править в окне (любая задача, не событие календаря)
@@ -958,7 +975,7 @@ PanelWindow {
                 visible: row.item.kind === "task" && rowHover.hovered && !row.compact
                 text: "󰏫"
                 color: editMa.containsMouse ? cw.tw.accent : cw.tw.dim
-                font { family: cw.tw.fontName; pixelSize: 13 }
+                font { family: cw.tw.fontName; pixelSize: cw.tw.fs(13) }
                 MouseArea {
                     id: editMa
                     anchors.fill: parent
@@ -974,7 +991,7 @@ PanelWindow {
                 visible: row.editable && rowHover.hovered
                 text: "󰅖"
                 color: delMa.containsMouse ? cw.tw.danger : cw.tw.dim
-                font { family: cw.tw.fontName; pixelSize: 13 }
+                font { family: cw.tw.fontName; pixelSize: cw.tw.fs(13) }
                 MouseArea {
                     id: delMa
                     anchors.fill: parent
@@ -998,7 +1015,7 @@ PanelWindow {
                 text: row.note
                 wrapMode: Text.Wrap
                 color: cw.tw.dim
-                font { family: cw.tw.fontName; pixelSize: 11 }
+                font { family: cw.tw.fontName; pixelSize: cw.tw.fs(11) }
             }
             Repeater {
                 model: row.open ? row.subs : []
@@ -1016,7 +1033,7 @@ PanelWindow {
                             anchors.centerIn: parent
                             visible: modelData.done
                             text: "󰄬"; color: cw.tw.bg
-                            font { family: cw.tw.fontName; pixelSize: 9 }
+                            font { family: cw.tw.fontName; pixelSize: cw.tw.fs(9) }
                         }
                         MouseArea {
                             anchors.fill: parent; anchors.margins: -4
@@ -1029,7 +1046,7 @@ PanelWindow {
                         text: modelData.text
                         wrapMode: Text.Wrap
                         color: modelData.done ? cw.tw.dim : cw.tw.fg
-                        font { family: cw.tw.fontName; pixelSize: 11; strikeout: modelData.done }
+                        font { family: cw.tw.fontName; pixelSize: cw.tw.fs(11); strikeout: modelData.done }
                     }
                 }
             }
